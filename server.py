@@ -9,17 +9,33 @@ N, MURI = 9, 10
 DIR = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 PASSWORD = ""            # vuota = gioco chiuso
 blocco = threading.Condition()  # protegge la partita e sveglia chi aspetta
-versione = 0             # aumenta a ogni cambiamento
-posti = [None, None]       # i due giocatori
 errori = []                # orari delle password sbagliate
 errori_org = []            # orari dei codici organizzatore sbagliati
-inizia = 0
+STANZE = 2
+# ogni stanza ha i suoi due posti e la sua partita
+stanze = [{"posti": [None, None], "gioco": {}} for _ in range(STANZE)]
+
+
+def usa_stanza(n):
+    """Da qui in poi "posti" e "gioco" sono quelli della stanza n."""
+    global posti, gioco
+    posti, gioco = stanze[n]["posti"], stanze[n]["gioco"]
+
+
+def numero(dati):
+    return 1 if dati.get("stanza") == 1 else 0
 
 
 def nuova_partita():
-    global gioco
-    gioco = {"pos": [[8, 4], [0, 4]], "muri": [], "rimasti": [MURI, MURI],
-             "turno": inizia, "vince": None}
+    gioco.setdefault("inizia", 0)    # chi muove per primo
+    gioco.setdefault("versione", 0)  # aumenta a ogni cambiamento
+    gioco.update(pos=[[8, 4], [0, 4]], muri=[], rimasti=[MURI, MURI],
+                 turno=gioco["inizia"], vince=None)
+
+
+for n in range(STANZE):
+    usa_stanza(n)
+    nuova_partita()
 
 
 def chiuso(a, b):
@@ -91,8 +107,9 @@ def metti_muro(p, r, c, o):
 
 
 def gestisci(percorso, dati):
-    global inizia, PASSWORD
+    global PASSWORD
     adesso = time.time()
+    usa_stanza(numero(dati))
     if percorso == "/api/organizzatore":  # apre o chiude il gioco
         errori_org[:] = [t for t in errori_org if adesso - t < 60]
         if len(errori_org) >= 5:
@@ -106,8 +123,10 @@ def gestisci(percorso, dati):
             if len(nuova) < 4:
                 return 400, {"errore": "La password deve avere almeno 4 caratteri."}
         PASSWORD = nuova
-        posti[:] = [None, None]  # chi era dentro deve rientrare
-        nuova_partita()
+        for n in range(STANZE):  # chi era dentro deve rientrare
+            usa_stanza(n)
+            posti[:] = [None, None]
+            nuova_partita()
         return 200, {"messaggio": "Gioco aperto: ora entra con la nuova password." if nuova else "Gioco chiuso."}
     if percorso == "/api/entra":
         if not PASSWORD:
@@ -126,7 +145,7 @@ def gestisci(percorso, dati):
                 posti[i] = {"gettone": gettone, "nome": nome, "visto": adesso}
                 nuova_partita()
                 return 200, {"gettone": gettone}
-        return 409, {"errore": "Ci sono già due giocatori."}
+        return 409, {"errore": "Questa stanza è piena: prova l’altra."}
 
     gettone = str(dati.get("gettone", "")).encode()
     p = next((i for i in (0, 1) if posti[i] and
@@ -142,7 +161,7 @@ def gestisci(percorso, dati):
             nuova_partita()
             return 200, {}
         if tipo == "nuova" and gioco["vince"] is not None:
-            inizia = 1 - inizia
+            gioco["inizia"] = 1 - gioco["inizia"]
             nuova_partita()
         elif tipo in ("muovi", "muro"):
             if gioco["turno"] != p or gioco["vince"] is not None or not all(posti):
@@ -160,7 +179,7 @@ def gestisci(percorso, dati):
                 return 400, {"errore": "Lì il muro non si può mettere."}
             gioco["turno"] = 1 - p
 
-    return 200, dict(gioco, versione=versione, io=p, nomi=[x["nome"] if x else None for x in posti],
+    return 200, dict(gioco, io=p, nomi=[x["nome"] if x else None for x in posti],
                      mosse=mosse(p) if gioco["turno"] == p else [])
 
 
@@ -186,7 +205,6 @@ class Richiesta(BaseHTTPRequestHandler):
             self.invia(404, b"{}")
 
     def do_POST(self):
-        global versione
         try:
             lungo = int(self.headers.get("Content-Length", 0))
             if not 0 < lungo < 2000:
@@ -200,12 +218,15 @@ class Richiesta(BaseHTTPRequestHandler):
         with blocco:
             codice, risposta = gestisci(self.path, dati)
             if codice == 200 and self.path != "/api/stato":
-                versione += 1
+                # l'organizzatore cambia tutte le stanze, gli altri solo la loro
+                tutte = self.path == "/api/organizzatore"
+                for x in (stanze if tutte else [stanze[numero(dati)]]):
+                    x["gioco"]["versione"] += 1
                 blocco.notify_all()
-            elif codice == 200 and dati.get("versione") == versione:
+            elif codice == 200 and dati.get("versione") == gioco["versione"]:
                 # niente di nuovo: la risposta parte appena qualcosa cambia
-                vista = versione
-                blocco.wait_for(lambda: versione != vista, timeout=20)
+                partita, vista = gioco, gioco["versione"]
+                blocco.wait_for(lambda: partita["versione"] != vista, timeout=20)
                 codice, risposta = gestisci(self.path, dati)
             corpo = json.dumps(risposta).encode()
         self.invia(codice, corpo)
