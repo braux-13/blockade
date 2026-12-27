@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Varco</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--fondo:#fcf0b0;--testo:#3d2c04;--casella:#fffbe3;--solco:#e9d588;--p0:#d6246a;--p1:#2456c9;--g:clamp(7px,2vw,12px)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--fondo);color:var(--testo);font:16px "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:520px;margin:auto}
+h1{font-size:3rem;margin:0;letter-spacing:-.03em}
+input,button{font:inherit;color:inherit;border:2px solid var(--solco);border-radius:8px;background:var(--casella);padding:10px 14px}
+input{width:100%;margin-bottom:10px}
+button{cursor:pointer}
+button[aria-pressed=true]{border-color:var(--testo);font-weight:700}
+#campo{display:grid;grid-template:repeat(8,minmax(0,1fr) var(--g)) minmax(0,1fr)/repeat(8,minmax(0,1fr) var(--g)) minmax(0,1fr);aspect-ratio:1;background:var(--solco);padding:var(--g);border-radius:10px}
+#campo button{padding:0;border:0;min-width:0;min-height:0}
+.casella{background:var(--casella);border-radius:4px;display:grid;place-items:center}
+.palla{width:70%;aspect-ratio:1;border-radius:50%}
+.possibile::after{content:"";width:28%;aspect-ratio:1;border-radius:50%;background:var(--testo);opacity:.35}
+.casella.meta{background:linear-gradient(#4fd87a66,#4fd87a66),var(--casella)}
+.muro{background:repeating-linear-gradient(115deg,#0000 0 9px,#0002 9px 12px),linear-gradient(#b9772c,#7a4513);border-radius:99px;box-shadow:inset 0 2px 1px #ffd99a99,0 3px 5px #3d2c0466;z-index:1;pointer-events:none}
+.nuovo{animation:cade .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes cade{from{transform:scale(1.5) translateY(-22px);opacity:0}}
+.anteprima{opacity:.6;animation:pulsa .8s infinite alternate}
+@keyframes pulsa{to{opacity:.25}}
+#campo .incrocio{place-self:center;width:calc(var(--g)*3);height:calc(var(--g)*3);background:none;display:grid;place-items:center;z-index:2}
+.incrocio::after{content:"";width:40%;aspect-ratio:1;border-radius:50%;background:#7a4513;opacity:.45;transition:transform .15s}
+.incrocio:hover::after{transform:scale(1.8);opacity:.9}
+.palla{box-shadow:inset -4px -6px 8px #0004,inset 3px 4px 5px #fff6,0 4px 5px #3d2c0455}
+.turno{animation:respira .9s ease-in-out infinite alternate}
+@keyframes respira{to{scale:1.13}}
+.possibile::after{animation:pulsa .8s infinite alternate}
+#festa{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:#3d2c0499;z-index:9;overflow:hidden}
+#festa h2{margin:0;padding:18px 30px;border-radius:20px;background:var(--fondo);font-size:2.4rem;text-align:center;animation:spunta .7s cubic-bezier(.3,1.7,.5,1)}
+@keyframes spunta{from{transform:scale(0) rotate(-12deg)}}
+.coriandolo{position:absolute;top:-20px;width:10px;height:16px;border-radius:3px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+details{margin-top:24px}summary{cursor:pointer;margin-bottom:10px}
+.barra{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.p0{color:var(--p0)}.p1{color:var(--p1)}.palla.p0,.palla.p1{background:currentColor}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Varco</h1>
+<form id="ingresso">
+  <p>Porta la tua pallina sul lato opposto e sbarra la strada all’avversario.</p>
+  <input id="nome" placeholder="Il tuo soprannome" maxlength="16" required>
+  <input id="password" type="password" placeholder="Password" required>
+  <button>Entra</button>
+</form>
+<details id="org">
+  <summary>Organizzatore</summary>
+  <form id="gestore">
+    <input id="codice" type="password" placeholder="Il tuo codice segreto" required>
+    <input id="nuovapass" placeholder="Nuova password di gioco" minlength="4" autocomplete="off">
+    <button value="apri">Apri il gioco</button>
+    <button value="chiudi" formnovalidate>Chiudi il gioco</button>
+  </form>
+</details>
+<section id="partita" hidden>
+  <p id="stato" aria-live="polite"></p>
+  <p id="giocatori"></p>
+  <div id="campo"></div>
+  <div class="barra" id="modi">
+    <button data-m="muovi">Muovi</button>
+    <button data-m="h">Muro orizzontale</button>
+    <button data-m="v">Muro verticale</button>
+  </div>
+  <div class="barra"><button id="nuova">Nuova partita</button><button id="esci">Esci</button></div>
+</section>
+<p id="avviso" role="alert"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let gettone = sessionStorage.getItem("gettone"), s = null, modo = "muovi", scelta = null, ultimo = "";
+
+
+let prima = null;   // ultima situazione disegnata, per capire cosa è cambiato
+const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function posizioni() {  // dove si trovano ora le palline rispetto al campo
+  const base = $("campo").getBoundingClientRect();
+  return [...document.querySelectorAll("#campo .palla")].reduce((m, e) => {
+    const r = e.getBoundingClientRect();
+    m[e.dataset.i] = [r.x - base.x, r.y - base.y];
+    return m;
+  }, {});
+}
+function salta(vecchie) {  // le palline arrivano con un salto e rimbalzano
+  const nuove = posizioni();
+  document.querySelectorAll("#campo .palla").forEach(e => {
+    const i = e.dataset.i;
+    if (calmo || !vecchie[i]) return;
+    const x = vecchie[i][0] - nuove[i][0], y = vecchie[i][1] - nuove[i][1];
+    if (Math.abs(x) < 2 && Math.abs(y) < 2) return;
+    e.parentElement.style.zIndex = 3;
+    e.animate([
+      {transform: `translate(${x}px,${y}px) scale(1)`},
+      {transform: `translate(${x/2}px,${y/2 - 18}px) scale(1.4)`, offset: .45},
+      {transform: "translate(0,0) scale(1.25,.7)", offset: .8},
+      {transform: "translate(0,0) scale(.9,1.1)", offset: .9},
+      {transform: "none"}
+    ], {duration: 600, easing: "ease-in-out"});
+  });
+}
+function festeggia() {
+  if ($("festa") || !s || s.vince === null) return;
+  const f = document.createElement("div"), t = document.createElement("h2"), b = document.createElement("button");
+  f.id = "festa";
+  t.textContent = s.vince === s.io ? "🏆 Hai vinto!" : "Ha vinto " + s.nomi[s.vince];
+  b.textContent = "Rivincita";
+  b.onclick = () => azione({tipo: "nuova"});
+  f.onclick = () => f.remove();
+  f.append(t, b);
+  document.body.append(f);
+  if (calmo) return;
+  const colori = ["#ffe45c", "#4fd87a", "#d6246a", "#2456c9", "#fff"];
+  for (let i = 0; i < (s.vince === s.io ? 120 : 30); i++) {
+    const c = document.createElement("i");
+    c.className = "coriandolo";
+    c.style.left = Math.random() * 100 + "%";
+    c.style.background = colori[i % colori.length];
+    f.append(c);
+    c.animate([{transform: "none"},
+      {transform: `translate(${Math.random()*160 - 80}px,105vh) rotate(${Math.random()*900}deg)`}],
+      {duration: 1800 + Math.random()*1800, delay: Math.random()*1200, iterations: 3});
+  }
+}
+async function chiama(via, dati) {
+  const mio = gettone;
+  try {
+    const r = await fetch("/api/" + via, {method: "POST", body: JSON.stringify({gettone, ...dati})});
+    const j = await r.json();
+    if (mio !== gettone) return null;   // risposta di una sessione chiusa
+    if (!r.ok) {
+      if (r.status === 401) fuori();
+      $("avviso").textContent = j.errore || "Errore.";
+      return null;
+    }
+    return j;
+  } catch {
+    $("avviso").textContent = "Il server non risponde.";
+    return null;
+  }
+}
+function fuori() {
+  gettone = null; s = null; ultimo = "";
+  sessionStorage.removeItem("gettone"); prima = null; $("festa")?.remove();
+  $("ingresso").hidden = false; $("org").hidden = false; $("partita").hidden = true;
+}
+async function aggiorna() {
+  if (!gettone) return;
+  const j = await chiama("stato", {versione: s?.versione});
+  if (!j) return;
+  if (s && j.versione < s.versione) return true;   // risposta superata
+  s = j;
+  $("ingresso").hidden = true; $("org").hidden = true; $("partita").hidden = false;
+  const testo = JSON.stringify(j);
+  if (testo !== ultimo) { ultimo = testo; scelta = null; $("avviso").textContent = ""; disegna(); }
+  return true;
+}
+async function azione(dati) {
+  $("avviso").textContent = "";
+  if (await chiama("azione", dati)) { scelta = null; await aggiorna(); }
+}
+function metti(classe, riga, colonna, click) {
+  const e = document.createElement(click ? "button" : "div");
+  e.className = classe;
+  e.style.gridRow = riga; e.style.gridColumn = colonna;
+  if (click) e.onclick = click;
+  $("campo").append(e);
+  return e;
+}
+function muro(r, c, o, extra = "") {
+  if (o === "h") metti("muro " + extra, 2*r + 2, `${2*c + 1} / span 3`);
+  else metti("muro " + extra, `${2*r + 1} / span 3`, 2*c + 2);
+}
+function disegna() {
+  const gira = s.io === 1;            // ognuno vede il proprio traguardo in alto
+  const v = (x, max) => gira ? max - x : x;
+  const tocca = s.turno === s.io && s.vince === null && s.nomi.every(Boolean);
+  const vecchie = posizioni();
+  $("campo").textContent = "";
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const vr = v(r, 8), vc = v(c, 8);
+    const ok = tocca && modo === "muovi" && s.mosse.some(m => m[0] === vr && m[1] === vc);
+    const cella = metti("casella" + (r === 0 || r === 8 ? " meta" : "") + (ok ? " possibile" : ""), 2*r + 1, 2*c + 1,
+                        ok ? () => azione({tipo: "muovi", r: vr, c: vc}) : null);
+    cella.setAttribute("aria-label", `Riga ${r + 1}, colonna ${c + 1}`);
+    s.pos.forEach((p, i) => {
+      if (p[0] === vr && p[1] === vc) {
+        const palla = document.createElement("span");
+        palla.className = "palla p" + i + (s.turno === i && s.vince === null && s.nomi.every(Boolean) ? " turno" : "");
+        palla.dataset.i = i;
+        cella.append(palla);
+      }
+    });
+  }
+  s.muri.forEach(([r, c, o], n) => muro(v(r, 7), v(c, 7), o, prima && n >= prima.muri ? "nuovo" : ""));
+  if (tocca && modo !== "muovi" && s.rimasti[s.io]) {
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      // primo tocco: anteprima; secondo tocco nello stesso punto: conferma
+      const b = metti("incrocio", 2*r + 2, 2*c + 2, () => {
+        if (scelta && scelta[0] === r && scelta[1] === c) azione({tipo: "muro", r: v(r, 7), c: v(c, 7), o: modo});
+        else { scelta = [r, c]; disegna(); }
+      });
+      b.setAttribute("aria-label", `Muro all’incrocio ${r + 1}, ${c + 1}`);
+    }
+    if (scelta) muro(scelta[0], scelta[1], modo, "anteprima");
+  }
+  $("stato").textContent = !s.nomi.every(Boolean) ? "In attesa dell’avversario…"
+    : s.vince !== null ? (s.vince === s.io ? "Hai vinto!" : "Ha vinto " + s.nomi[s.vince] + ".")
+    : !tocca ? "Tocca a " + s.nomi[s.turno] + "."
+    : modo === "muovi" ? "Tocca a te: scegli una casella."
+    : "Tocca un punto, poi toccalo di nuovo per confermare.";
+  $("giocatori").textContent = "";
+  s.nomi.forEach((n, i) => {
+    const e = document.createElement("div");
+    e.className = "p" + i;
+    e.textContent = `● ${n || "posto libero"}${i === s.io ? " (tu)" : ""}: muri rimasti ${s.rimasti[i]}`;
+    $("giocatori").append(e);
+  });
+  document.querySelectorAll("#modi button").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === modo));
+  $("nuova").hidden = s.vince === null;
+  salta(vecchie);
+  if (s.vince === null) $("festa")?.remove();
+  else if (!prima || prima.vince === null) setTimeout(festeggia, 700);
+  prima = {muri: s.muri.length, vince: s.vince};
+}
+$("gestore").onsubmit = async e => {
+  e.preventDefault();
+  $("avviso").textContent = "";
+  const tipo = e.submitter?.value || "apri";
+  const j = await chiama("organizzatore", {tipo, codice: $("codice").value, password: $("nuovapass").value});
+  if (j) $("avviso").textContent = j.messaggio;
+};
+$("ingresso").onsubmit = async e => {
+  e.preventDefault();
+  $("avviso").textContent = "";
+  const j = await chiama("entra", {nome: $("nome").value, password: $("password").value});
+  if (j) { gettone = j.gettone; sessionStorage.setItem("gettone", gettone); aggiorna(); }
+};
+document.querySelectorAll("#modi button").forEach(b => b.onclick = () => { modo = b.dataset.m; scelta = null; disegna(); });
+$("nuova").onclick = () => azione({tipo: "nuova"});
+$("esci").onclick = async () => { await chiama("azione", {tipo: "esci"}); fuori(); $("avviso").textContent = ""; };
+(async function ciclo() { const ok = await aggiorna(); setTimeout(ciclo, ok ? 50 : 1000); })();
+</script>
+</body>
+</html>
