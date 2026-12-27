@@ -11,7 +11,7 @@
 body{margin:0;padding:16px;background:var(--fondo);color:var(--testo);font:16px "Bricolage Grotesque",system-ui,sans-serif}
 main{max-width:520px;margin:auto}
 h1{font-size:3rem;margin:0;letter-spacing:-.03em}
-input,button{font:inherit;color:inherit;border:2px solid var(--solco);border-radius:8px;background:var(--casella);padding:10px 14px}
+select,input,button{font:inherit;color:inherit;border:2px solid var(--solco);border-radius:8px;background:var(--casella);padding:10px 14px}
 input{width:100%;margin-bottom:10px}
 button{cursor:pointer}
 button[aria-pressed=true]{border-color:var(--testo);font-weight:700}
@@ -51,6 +51,10 @@ details{margin-top:24px}summary{cursor:pointer;margin-bottom:10px}
   <p>Porta la tua pallina sul lato opposto e sbarra la strada all’avversario.</p>
   <input id="nome" placeholder="Il tuo soprannome" maxlength="16" required>
   <input id="password" type="password" placeholder="Password" required>
+  <select id="stanza" aria-label="Stanza">
+    <option value="0">Stanza 1</option>
+    <option value="1">Stanza 2</option>
+  </select>
   <button>Entra</button>
 </form>
 <details id="org">
@@ -63,6 +67,7 @@ details{margin-top:24px}summary{cursor:pointer;margin-bottom:10px}
   </form>
 </details>
 <section id="partita" hidden>
+  <h2 id="quale"></h2>
   <p id="stato" aria-live="polite"></p>
   <p id="giocatori"></p>
   <div id="campo"></div>
@@ -80,6 +85,7 @@ const $ = id => document.getElementById(id);
 let gettone = sessionStorage.getItem("gettone"), s = null, modo = "muovi", scelta = null, ultimo = "";
 
 
+let stanza = Number(sessionStorage.getItem("stanza") || 0);
 let prima = null;   // ultima situazione disegnata, per capire cosa è cambiato
 const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -134,7 +140,7 @@ function festeggia() {
 async function chiama(via, dati) {
   const mio = gettone;
   try {
-    const r = await fetch("/api/" + via, {method: "POST", body: JSON.stringify({gettone, ...dati})});
+    const r = await fetch("/api/" + via, {method: "POST", body: JSON.stringify({gettone, stanza, ...dati})});
     const j = await r.json();
     if (mio !== gettone) return null;   // risposta di una sessione chiusa
     if (!r.ok) {
@@ -213,6 +219,7 @@ function disegna() {
     }
     if (scelta) muro(scelta[0], scelta[1], modo, "anteprima");
   }
+  $("quale").textContent = "Stanza " + (stanza + 1);
   $("stato").textContent = !s.nomi.every(Boolean) ? "In attesa dell’avversario…"
     : s.vince !== null ? (s.vince === s.io ? "Hai vinto!" : "Ha vinto " + s.nomi[s.vince] + ".")
     : !tocca ? "Tocca a " + s.nomi[s.turno] + "."
@@ -242,6 +249,8 @@ $("gestore").onsubmit = async e => {
 $("ingresso").onsubmit = async e => {
   e.preventDefault();
   $("avviso").textContent = "";
+  stanza = Number($("stanza").value);
+  sessionStorage.setItem("stanza", stanza);
   const j = await chiama("entra", {nome: $("nome").value, password: $("password").value});
   if (j) { gettone = j.gettone; sessionStorage.setItem("gettone", gettone); aggiorna(); }
 };
